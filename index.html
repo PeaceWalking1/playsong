@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>PlaySong player</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#player{width:100%;height:100%}</style>
+</head>
+<body>
+<div id="player"></div>
+<script>
+  // Opened by the GMod addon as: index.html?v=VIDEOID&t=SECONDS&vol=0-100
+  var q = new URLSearchParams(location.search);
+  var videoId = q.get("v") || "";
+  var startAt = parseFloat(q.get("t") || "0") || 0;
+  var volume = parseInt(q.get("vol") || "50", 10);
+  var player = null, ready = false, infoSent = false;
+
+  function send(ev, v) { console.log("PLAYSONG:" + JSON.stringify({ ev: ev, v: v })); }
+
+  // Called from Lua
+  window.setVol = function (v) {
+    volume = v;
+    if (ready) { player.setVolume(v); if (v > 0) player.unMute(); }
+  };
+
+  function sendInfo() {
+    if (infoSent) return;
+    var d = player.getDuration(), data = player.getVideoData() || {};
+    if (d > 0) { infoSent = true; send("info", { title: data.title || "", duration: d }); }
+  }
+
+  window.onYouTubeIframeAPIReady = function () {
+    player = new YT.Player("player", {
+      videoId: videoId,
+      playerVars: {
+        autoplay: 1, controls: 0, disablekb: 1, playsinline: 1, rel: 0,
+        start: Math.floor(startAt), origin: location.origin
+      },
+      events: {
+        onReady: function () {
+          ready = true;
+          player.setVolume(volume);
+          player.unMute();
+          if (startAt > 0) player.seekTo(startAt, true);
+          player.playVideo();
+          send("ready");
+        },
+        onStateChange: function (e) {
+          if (e.data === YT.PlayerState.PLAYING) sendInfo();
+          if (e.data === YT.PlayerState.ENDED) send("ended");
+        },
+        onError: function (e) { send("error", e.data); }
+      }
+    });
+  };
+
+  if (!videoId) send("error", 2);
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
