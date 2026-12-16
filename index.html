@@ -9,53 +9,61 @@
 <body>
 <div id="player"></div>
 <script>
-  // Opened by the GMod addon as: index.html?v=VIDEOID&t=SECONDS&vol=0-100
+  // Opened by the GMod addon either as index.html?v=VIDEOID&t=SECONDS
+  // or with no video, waiting for loadSong(id, seconds) so it's ready instantly.
   var q = new URLSearchParams(location.search);
   var videoId = q.get("v") || "";
   var startAt = parseFloat(q.get("t") || "0") || 0;
-  var volume = parseInt(q.get("vol") || "50", 10);
-  var player = null, ready = false, infoSent = false;
+  var volume = 0;                      // set from Lua via setVol()
+  var player = null, ready = false;
+  var infoSent = false, lastT = -1, lastAdvance = 0;
 
   function send(ev, v) { console.log("PLAYSONG:" + JSON.stringify({ ev: ev, v: v })); }
 
-  // Called from Lua
-  window.setVol = function (v) {
-    volume = v;
-    if (ready) { player.setVolume(v); if (v > 0) player.unMute(); }
+  window.setVol = function (v) { volume = v; };
+
+  window.loadSong = function (id, t) {
+    videoId = id; startAt = t || 0;
+    infoSent = false; lastT = -1; lastAdvance = 0;
+    if (ready) player.loadVideoById({ videoId: id, startSeconds: startAt });
   };
 
-  function sendInfo() {
-    if (infoSent) return;
-    var d = player.getDuration(), data = player.getVideoData() || {};
-    if (d > 0) { infoSent = true; send("info", { title: data.title || "", duration: d }); }
-  }
+  // Ads: during an ad the main video's clock doesn't move. So we only count the
+  // song as playing (and only let it make sound) while its clock is advancing.
+  setInterval(function () {
+    if (!ready || !videoId) return;
+    var now = Date.now(), st = player.getPlayerState(), t = player.getCurrentTime();
+    if (st === 1 && lastT >= 0 && t > lastT + 0.03) {
+      lastAdvance = now;
+      if (!infoSent && player.getDuration() > 0) {
+        infoSent = true;
+        var data = player.getVideoData() || {};
+        send("info", { title: data.title || "", duration: player.getDuration() });
+      }
+    }
+    lastT = t;
+    var audible = now - lastAdvance < 700;
+    player.setVolume(audible ? volume : 0);
+    if (audible && volume > 0 && player.isMuted()) player.unMute();
+  }, 100);
 
   window.onYouTubeIframeAPIReady = function () {
     player = new YT.Player("player", {
-      videoId: videoId,
-      playerVars: {
-        autoplay: 1, controls: 0, disablekb: 1, playsinline: 1, rel: 0,
-        start: Math.floor(startAt), origin: location.origin
-      },
+      videoId: videoId || undefined,
+      playerVars: { autoplay: 1, controls: 0, disablekb: 1, playsinline: 1, rel: 0, origin: location.origin },
       events: {
         onReady: function () {
           ready = true;
-          player.setVolume(volume);
+          player.setVolume(0);
           player.unMute();
-          if (startAt > 0) player.seekTo(startAt, true);
-          player.playVideo();
+          if (videoId) player.loadVideoById({ videoId: videoId, startSeconds: startAt });
           send("ready");
         },
-        onStateChange: function (e) {
-          if (e.data === YT.PlayerState.PLAYING) sendInfo();
-          if (e.data === YT.PlayerState.ENDED) send("ended");
-        },
+        onStateChange: function (e) { if (e.data === YT.PlayerState.ENDED && videoId) send("ended"); },
         onError: function (e) { send("error", e.data); }
       }
     });
   };
-
-  if (!videoId) send("error", 2);
 </script>
 <script src="https://www.youtube.com/iframe_api"></script>
 </body>
